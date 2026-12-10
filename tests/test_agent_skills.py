@@ -1,8 +1,9 @@
 """The bundled Agent Skills stay loadable by the agents that read them.
 
 Codex reads repository skills from .agents/skills, Gemini CLI from .gemini/skills or the .agents/skills alias, and
-Claude Code from .claude/skills, where each skill is a symlink into .agents/skills. Every one of them reads the
-SKILL.md frontmatter of the Agent Skills format (agentskills.io), so the skills keep to that format.
+Claude Code from .claude/skills, where each skill is a copy of its .agents/skills directory, since Windows cannot create
+a symlink without extra rights. Every one of them reads the SKILL.md frontmatter of the Agent Skills format
+(agentskills.io), so the skills keep to that format.
 """
 
 from pathlib import Path
@@ -13,6 +14,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILLS_DIR = REPO_ROOT / ".agents" / "skills"
 SKILL_DIRS = sorted(p for p in SKILLS_DIR.iterdir() if p.is_dir())
+CLAUDE_SKILLS_DIR = REPO_ROOT / ".claude" / "skills"
 # Frontmatter fields the Agent Skills format defines; tools differ in what else they accept.
 SPEC_FIELDS = {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
 NAME_PATTERN = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
@@ -31,6 +33,12 @@ def _frontmatter(skill_md: Path) -> dict:
     return fields
 
 
+def _tree_bytes(root: Path) -> dict[Path, bytes]:
+    """The bytes of each file under ``root`` by relative path, skipping any path with a part that starts with '.'."""
+    relative_paths = (p.relative_to(root) for p in root.rglob("*") if p.is_file())
+    return {r: (root / r).read_bytes() for r in relative_paths if not any(part.startswith(".") for part in r.parts)}
+
+
 def test_skills_exist():
     assert SKILL_DIRS, f"Expected at least one skill under {SKILLS_DIR}"
 
@@ -46,10 +54,21 @@ def test_frontmatter_follows_the_agent_skills_format(skill_dir):
 
 
 @pytest.mark.parametrize("skill_dir", SKILL_DIRS, ids=lambda p: p.name)
-def test_claude_code_symlink_points_at_the_skill(skill_dir):
-    link = REPO_ROOT / ".claude" / "skills" / skill_dir.name
-    assert link.is_symlink(), f"{link} should be a symlink to {skill_dir} (on Windows, clone with symlinks enabled)"
-    assert link.resolve() == skill_dir.resolve(), f"{link} should resolve to {skill_dir}"
+def test_claude_code_copy_matches_the_skill(skill_dir):
+    copy = CLAUDE_SKILLS_DIR / skill_dir.name
+    assert not copy.is_symlink(), f"{copy} should be a copy of {skill_dir}, not a symlink"
+    assert copy.is_dir(), f"{copy} should be a copy of {skill_dir}"
+    expected, actual = _tree_bytes(skill_dir), _tree_bytes(copy)
+    differing = sorted(path for path in expected.keys() | actual.keys() if expected.get(path) != actual.get(path))
+    assert not differing, (
+        f"{copy} differs from {skill_dir} in {differing}. .agents/skills/{skill_dir.name} is canonical; "
+        f"delete .claude/skills/{skill_dir.name} and copy it again from there"
+    )
+
+
+def test_claude_code_has_no_skill_without_a_canonical_copy():
+    orphans = sorted(p.name for p in CLAUDE_SKILLS_DIR.iterdir() if p.is_dir() and not (SKILLS_DIR / p.name).is_dir())
+    assert not orphans, f"{CLAUDE_SKILLS_DIR} holds {orphans} with no match under {SKILLS_DIR}, which is canonical"
 
 
 @pytest.mark.parametrize("skill_dir", SKILL_DIRS, ids=lambda p: p.name)
