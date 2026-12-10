@@ -1,9 +1,9 @@
 """The bundled Agent Skills stay loadable by the agents that read them.
 
 Codex reads repository skills from .agents/skills, Gemini CLI from .gemini/skills or the .agents/skills alias, and
-Claude Code from .claude/skills, where each skill is a copy of its .agents/skills directory, since Windows cannot create
-a symlink without extra rights. Every one of them reads the SKILL.md frontmatter of the Agent Skills format
-(agentskills.io), so the skills keep to that format.
+Claude Code from .claude/skills. Windows cannot create a symlink without extra rights, so each skill there holds only
+a SKILL.md: the .agents/skills one with its references/ paths pointed at the .agents/skills directory. Every one of
+them reads the SKILL.md frontmatter of the Agent Skills format (agentskills.io), so the skills keep to that format.
 """
 
 from pathlib import Path
@@ -35,17 +35,24 @@ def test_frontmatter_follows_the_agent_skills_format(skill_dir: Path) -> None:
 
 
 @pytest.mark.parametrize("skill_dir", SKILL_DIRS, ids=lambda p: p.name)
-def test_claude_code_copy_matches_the_skill(skill_dir: Path) -> None:
-    copy = CLAUDE_SKILLS_DIR / skill_dir.name
-    links = sorted(p for p in (copy, *skill_dir.rglob("*"), *copy.rglob("*")) if p.is_symlink())
+def test_claude_code_skill_matches_the_skill(skill_dir: Path) -> None:
+    claude_dir = CLAUDE_SKILLS_DIR / skill_dir.name
+    links = sorted(p for p in (claude_dir, *skill_dir.rglob("*"), *claude_dir.rglob("*")) if p.is_symlink())
     assert not links, f"{links} should be files or directories, not symlinks, so that a Windows checkout gets them"
-    assert copy.is_dir(), f"{copy} should be a copy of {skill_dir}"
-    expected, actual = _tree_bytes(skill_dir), _tree_bytes(copy)
-    differing = sorted(path for path in expected.keys() | actual.keys() if expected.get(path) != actual.get(path))
-    assert not differing, (
-        f"{copy} differs from {skill_dir} in {differing}. .agents/skills/{skill_dir.name} is canonical; "
-        f"make any change there, then replace .claude/skills/{skill_dir.name} with a fresh copy of it"
+    assert claude_dir.is_dir(), f"{claude_dir} should hold the SKILL.md of {skill_dir}"
+    references = f"../../../.agents/skills/{skill_dir.name}/references/"
+    regenerate = (
+        f".agents/skills/{skill_dir.name} is canonical; regenerate .claude/skills/{skill_dir.name}/SKILL.md from its "
+        f"SKILL.md, pointing references/ paths at {references}"
     )
+    relative_paths = (p.relative_to(claude_dir) for p in claude_dir.rglob("*") if p.is_file())
+    files = sorted(r for r in relative_paths if not any(part.startswith(".") for part in r.parts))
+    assert files == [Path("SKILL.md")], f"{claude_dir} holds {files}, not only SKILL.md. {regenerate}"
+    expected = (skill_dir / "SKILL.md").read_text().replace("`references/", f"`{references}")
+    text = (claude_dir / "SKILL.md").read_text()
+    assert text == expected, f"{claude_dir / 'SKILL.md'} differs from {skill_dir / 'SKILL.md'}. {regenerate}"
+    for relative in sorted(set(re.findall(r"`(\.\./\.\./\.\./\.agents/[\w./-]+\.md)`", text))):
+        assert (claude_dir / relative).is_file(), f"{claude_dir / 'SKILL.md'} refers to {relative}, which doesn't exist"
 
 
 def test_claude_code_has_no_skill_without_a_canonical_copy() -> None:
@@ -71,9 +78,3 @@ def _frontmatter(skill_md: Path) -> dict:
             key, _, value = line.partition(":")
             fields[key.strip()] = value.strip()
     return fields
-
-
-def _tree_bytes(root: Path) -> dict[Path, bytes]:
-    """The bytes of each file under ``root`` by relative path, skipping any path with a part that starts with '.'."""
-    relative_paths = (p.relative_to(root) for p in root.rglob("*") if p.is_file())
-    return {r: (root / r).read_bytes() for r in relative_paths if not any(part.startswith(".") for part in r.parts)}
