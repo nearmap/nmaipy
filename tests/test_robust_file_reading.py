@@ -84,6 +84,26 @@ class TestRobustFileReading:
             finally:
                 Path(file_path).unlink()
 
+    @pytest.mark.parametrize(("suffix", "sep"), [("csv", ","), ("psv", "|"), ("tsv", "\t")])
+    @pytest.mark.parametrize("second_zip", ["10118", ""])
+    def test_address_fields_are_read_as_text(self, tmp_path, suffix, sep, second_zip):
+        """Read as a number, a zip code loses its leading zero, and one blank zip turns every other into "10118.0"."""
+        rows = [
+            [AOI_ID_COLUMN_NAME, "streetAddress", "city", "state", "zip"],
+            ["1", "1 Main St", "Springfield", "NJ", "07081"],
+            ["2", "2 Main St", "New York", "NY", second_zip],
+        ]
+        path = tmp_path / f"addresses.{suffix}"
+        path.write_text("\n".join(sep.join(row) for row in rows))
+
+        result = parcels.read_from_file(path)
+
+        assert result.loc[1, "zip"] == "07081"
+        if second_zip:
+            assert result.loc[2, "zip"] == second_zip
+        else:
+            assert pd.isna(result.loc[2, "zip"])
+
     def test_parquet_without_geometry(self):
         """Test reading parquet file without geometry column (non-geoparquet)."""
         # Create a non-geo parquet file with explicit dtypes

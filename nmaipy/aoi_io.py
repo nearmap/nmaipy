@@ -231,18 +231,17 @@ def read_from_file(
         # - Use low_memory=False to scan entire file for type inference
         # - This prevents issues with mixed types (e.g., numeric street addresses with some text)
         # - Ensures consistent typing even when chunking would see different types in different chunks
-        # - Keep geometry as regular dtype (object) since we'll convert it to actual geometries
-        dtype_overrides = None
-        if "geometry" in pd.read_csv(path, sep=sep, nrows=0).columns:
-            # If there's a geometry column, keep it as object dtype (not StringArray)
-            # so we can convert it to actual geometry objects later
-            dtype_overrides = {"geometry": "object"}
+        # - Keep geometry as regular dtype (object, not StringArray) since we'll convert it to actual geometries
+        # - Keep address fields as text: read as a number, a zip code loses its leading zero, and one blank zip
+        #   turns every other into a float ("10118.0")
+        header = pd.read_csv(path, sep=sep, nrows=0).columns
+        dtype_overrides = {col: "object" for col in ("geometry", *ADDRESS_FIELDS) if col in header}
 
         parcels_gdf = pd.read_csv(
             path,
             sep=sep,
             low_memory=False,  # Scan whole file for proper type inference
-            dtype=dtype_overrides,  # Keep geometry as object if present
+            dtype=dtype_overrides,
         )
 
         # Set the index only if the column exists
